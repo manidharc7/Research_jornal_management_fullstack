@@ -1,0 +1,38 @@
+services:
+  # Monolithic Research Paper Management System
+  research-app:
+    build:
+      context: .
+      dockerfile: Dockerfile.monolithic
+    container_name: research-monolithic
+    restart: unless-stopped
+    ports:
+      - "80:80"      # Frontend (Nginx)
+      - "8085:8080"  # Backend API
+      - "3306:3306"  # MySQL Database
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - app_logs:/var/log/supervisor
+    environment:
+      # MySQL Configuration
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: journals
+      MYSQL_USER: researchuser
+      MYSQL_PASSWORD: researchpass
+      
+      # Backend Configuration
+      SPRING_DATASOURCE_URL: jdbc:mysql://localhost:3306/journals?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: researchuser
+      SPRING_DATASOURCE_PASSWORD: researchpass
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+      JWT_SECRET: myVeryLongAndSecureSecretKeyForJWTTokenGenerationThatIsAtLeast256BitsLongAndMoreSecureThanBeforeWithProperLengthForHMACSHA256Algorithm
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+volumes:
+  mysql_data:
+  app_logs:

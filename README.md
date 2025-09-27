@@ -1,0 +1,1 @@
+# Research_jornal_management_fullstack

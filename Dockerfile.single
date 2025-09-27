@@ -1,0 +1,132 @@
+# Single container deployment with all services
+FROM ubuntu:22.04
+
+# Install necessary packages
+RUN apt-get update && \
+    apt-get install -y \
+    openjdk-17-jdk \
+    mysql-server \
+    nginx \
+    supervisor \
+    curl \
+    wget \
+    maven \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Node.js 18
+RUN curl -fsSL https://deb.nodesource.com/setup_18.x | bash - && \
+    apt-get install -y nodejs
+
+# Set up MySQL
+RUN service mysql start && \
+    mysql -e "CREATE DATABASE journals;" && \
+    mysql -e "CREATE USER 'researchuser'@'localhost' IDENTIFIED BY 'researchpass';" && \
+    mysql -e "GRANT ALL PRIVILEGES ON journals.* TO 'researchuser'@'localhost';" && \
+    mysql -e "FLUSH PRIVILEGES;" && \
+    service mysql stop
+
+# Create application directory
+WORKDIR /app
+
+# Copy backend source
+COPY backend/ ./backend/
+
+# Build backend
+WORKDIR /app/backend
+RUN mvn clean package -DskipTests
+
+# Copy frontend source
+WORKDIR /app
+COPY frontend/ ./frontend/
+
+# Build frontend
+WORKDIR /app/frontend
+RUN npm ci && npm run build
+
+# Copy MySQL initialization script
+WORKDIR /app
+COPY mysql-init/01-init.sql /docker-entrypoint-initdb.d/
+
+# Set up Nginx
+RUN rm /etc/nginx/sites-enabled/default
+COPY frontend/nginx.conf /etc/nginx/sites-available/default
+RUN ln -s /etc/nginx/sites-available/default /etc/nginx/sites-enabled/
+
+# Copy frontend build to nginx directory
+RUN cp -r /app/frontend/dist/* /var/www/html/
+
+# Create supervisor configuration
+RUN mkdir -p /var/log/supervisor
+
+# Create supervisor config
+RUN cat > /etc/supervisor/conf.d/supervisord.conf << 'EOF'
+[supervisord]
+nodaemon=true
+user=root
+
+[program:mysql]
+command=/usr/bin/mysqld_safe
+autostart=true
+autorestart=true
+user=mysql
+stdout_logfile=/var/log/supervisor/mysql.log
+stderr_logfile=/var/log/supervisor/mysql.log
+
+[program:backend]
+command=java -jar /app/backend/target/research-paper-management-0.0.1-SNAPSHOT.jar
+directory=/app
+autostart=true
+autorestart=true
+user=root
+environment=SPRING_DATASOURCE_URL="jdbc:mysql://localhost:3306/journals?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true",SPRING_DATASOURCE_USERNAME="researchuser",SPRING_DATASOURCE_PASSWORD="researchpass",SPRING_JPA_HIBERNATE_DDL_AUTO="update",JWT_SECRET="myVeryLongAndSecureSecretKeyForJWTTokenGenerationThatIsAtLeast256BitsLongAndMoreSecureThanBeforeWithProperLengthForHMACSHA256Algorithm"
+stdout_logfile=/var/log/supervisor/backend.log
+stderr_logfile=/var/log/supervisor/backend.log
+
+[program:nginx]
+command=/usr/sbin/nginx -g "daemon off;"
+autostart=true
+autorestart=true
+user=root
+stdout_logfile=/var/log/supervisor/nginx.log
+stderr_logfile=/var/log/supervisor/nginx.log
+EOF
+
+# Create startup script
+RUN cat > /app/start.sh << 'EOF'
+#!/bin/bash
+
+# Start MySQL
+service mysql start
+
+# Wait for MySQL to be ready
+echo "Waiting for MySQL to start..."
+while ! mysqladmin ping -h localhost --silent; do
+    echo "MySQL is not ready yet..."
+    sleep 2
+done
+
+echo "MySQL is ready!"
+
+# Initialize database if needed
+if [ -f /docker-entrypoint-initdb.d/01-init.sql ]; then
+    echo "Initializing database..."
+    mysql -u root < /docker-entrypoint-initdb.d/01-init.sql
+    echo "Database initialized!"
+fi
+
+# Start supervisor
+echo "Starting all services..."
+exec /usr/bin/supervisord -c /etc/supervisor/conf.d/supervisord.conf
+EOF
+
+RUN chmod +x /app/start.sh
+
+# Expose ports
+EXPOSE 80 8080 3306
+
+# Set working directory
+WORKDIR /app
+
+# Start the application
+CMD ["/app/start.sh"]
+

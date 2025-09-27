@@ -1,0 +1,64 @@
+services:
+  # MySQL Database
+  mysql:
+    image: mysql:8.0
+    container_name: research-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: journals
+      MYSQL_USER: researchuser
+      MYSQL_PASSWORD: researchpass
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql-init:/docker-entrypoint-initdb.d
+    networks:
+      - research-network
+
+  # Backend Spring Boot Application
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: research-backend
+    restart: unless-stopped
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/journals?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: researchuser
+      SPRING_DATASOURCE_PASSWORD: researchpass
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+      JWT_SECRET: myVeryLongAndSecureSecretKeyForJWTTokenGenerationThatIsAtLeast256BitsLongAndMoreSecureThanBeforeWithProperLengthForHMACSHA256Algorithm
+    ports:
+      - "8085:8080"
+    depends_on:
+      - mysql
+    networks:
+      - research-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Frontend React Application
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: research-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - research-network
+
+volumes:
+  mysql_data:
+
+networks:
+  research-network:
+    driver: bridge
